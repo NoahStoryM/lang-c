@@ -1,9 +1,11 @@
 #lang racket/base
-(require rackunit "../c/private/surface.rkt" "../c/interpreter.rkt"
+(require rackunit racket/string "../c/private/surface.rkt" "../c/interpreter.rkt"
          (prefix-in surface: "../examples/swap.rkt")
          (prefix-in handwritten: "../examples/swap-kernel.rkt")
          (prefix-in max2: "../examples/max2.rkt")
-         (prefix-in max2-hand: "../examples/max2-kernel.rkt"))
+         (prefix-in max2-hand: "../examples/max2-kernel.rkt")
+         (prefix-in wide: "../examples/add-wide.rkt")
+         (prefix-in narrow: "../examples/add-narrow.rkt"))
 
 (test-case "the surface module exports the handwritten kernel"
   (check-equal? surface:kernel handwritten:kernel)
@@ -77,3 +79,62 @@
                                (define (copy &a) (define x a) (begin))
                                (define (copy &a) (begin (define x a) (define x a)) (set! a x))))])
     (check-exn exn:fail:syntax? (λ () (lower (list signature definition))))))
+
+(define (lower-add . body)
+  (lower `((: add-wide! (→ (Mutable-Box Int32) (Mutable-Box Int32) (Mutable-Box Int64) Void))
+           (define (add-wide! &x &y &out) ,@body))))
+
+(test-case "the assignment selects the width directly or through local names"
+  (check-equal? wide:kernel
+                '(define (add-wide! x y out)
+                   (#%let ([tmp (s32le-add-wide (memory-ref x 4) (memory-ref y 4))])
+                     (memory-set! out tmp))))
+  (check-equal? (lower-add '(set! out (+ x y)))
+                '(define (add-wide! x y out)
+                   (memory-set! out (s32le-add-wide (memory-ref x 4) (memory-ref y 4)))))
+  (check-equal? (lower-add '(define tmp (+ x y))
+                           '(define alias tmp)
+                           '(set! out alias))
+                '(define (add-wide! x y out)
+                   (#%let ([tmp (s32le-add-wide (memory-ref x 4) (memory-ref y 4))])
+                     (#%let ([alias tmp])
+                       (memory-set! out alias)))))
+  (check-equal? narrow:kernel
+                '(define (add-narrow! x y out)
+                   (memory-set! out (s32le-add-wrap (memory-ref x 4) (memory-ref y 4))))))
+
+(test-case "an unconstrained addition reports both signatures at its call"
+  (check-exn
+   (λ (e)
+     (and (exn:fail:syntax? e)
+          (regexp-match? #rx"ambiguous [+]" (exn-message e))
+          (string-contains? (exn-message e) "(→ Int32 Int32 Int32)")
+          (string-contains? (exn-message e) "(→ Int32 Int32 Int64)")
+          (equal? (map syntax->datum (exn:fail:syntax-exprs e)) '((+ x y)))))
+   (λ ()
+     (lower #'((: add-wide! (→ (Mutable-Box Int32) (Mutable-Box Int32) (Mutable-Box Int64) Void))
+               (define (add-wide! &x &y &out)
+                 (define tmp (+ x y))
+                 (set! x y)))))))
+
+(test-case "ann constrains the annotated expression and erases itself"
+  (check-equal? (lower-add '(define tmp (ann (+ x y) Int64))
+                           '(set! x y))
+                '(define (add-wide! x y out)
+                   (#%let ([tmp (s32le-add-wide (memory-ref x 4) (memory-ref y 4))])
+                     (memory-set! x (memory-ref y 4)))))
+  (check-equal? (lower-add '(define tmp (+ x y))
+                           '(set! x (ann tmp Int32)))
+                '(define (add-wide! x y out)
+                   (#%let ([tmp (s32le-add-wrap (memory-ref x 4) (memory-ref y 4))])
+                     (memory-set! x tmp)))))
+
+(test-case "a local cannot have conflicting widths and no implicit conversion is used"
+  (for ([uses (in-list '(((set! out tmp) (set! x tmp))
+                         ((set! x tmp) (set! out tmp))))])
+    (check-exn #rx"conflicting result types for [+]"
+               (λ () (apply lower-add '(define tmp (+ x y)) uses))))
+  (check-exn #rx"expected Int64, got Int32" (λ () (lower-add '(set! out x))))
+  (check-exn #rx"expected Int64, got Int32"
+             (λ () (lower-add '(set! out (ann (+ x y) Int32)))))
+  (check-exn #rx"expected Int32, got Int64" (λ () (lower-add '(set! out (+ x out))))))

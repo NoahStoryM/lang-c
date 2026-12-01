@@ -1,6 +1,12 @@
 #lang racket/base
 (require racket/list racket/match)
-(provide check-kernel)
+(provide check-kernel addition-width)
+
+(define (addition-width op)
+  (case op
+    [(s32le-add-wrap) 4]
+    [(s32le-add-wide) 8]
+    [else #f]))
 
 ;; A module contains one procedure. Its S-expression is also the interchange
 ;; format for the interpreter, the printer and the C emitter.
@@ -9,6 +15,10 @@
   (define (check-address name env)
     (unless (eq? (hash-ref env name #f) 'address)
       (bad "expected a bound address" name)))
+  (define (check-operands left right width message env)
+    (for ([operand (in-list (list left right))])
+      (unless (equal? (value-kind operand env) width)
+        (bad message operand))))
   ;; Value kinds are snapshot widths or 'boolean. Addresses are separate.
   (define (value-kind expr env)
     (match expr
@@ -16,16 +26,17 @@
        (check-address p env)
        n]
       [`(s64le<? ,left ,right)
-       (for ([operand (in-list (list left right))])
-         (unless (equal? (value-kind operand env) 8)
-           (bad "s64le<? expects an eight-byte snapshot" operand)))
+       (check-operands left right 8 "s64le<? expects an eight-byte snapshot" env)
        'boolean]
+      [`(,(? addition-width op) ,left ,right)
+       (check-operands left right 4 (format "~a expects a four-byte snapshot" op) env)
+       (addition-width op)]
       [(? symbol? x)
        (define kind (hash-ref env x #f))
        (unless (or (byte? kind) (eq? kind 'boolean))
          (bad "expected a bound value" x))
        kind]
-      [_ (bad "expected a value name, memory-ref, or s64le<?" expr)]))
+      [_ (bad "expected a value name, memory-ref, comparison, or addition" expr)]))
   (define (statement stmt env)
     (match stmt
       [`(memory-set! ,p ,v)

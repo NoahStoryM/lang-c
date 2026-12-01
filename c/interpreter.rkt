@@ -35,6 +35,13 @@
       [`(s64le<? ,left ,right)
        (< (integer-bytes->integer (value left env) #t #f)
           (integer-bytes->integer (value right env) #t #f))]
+      [`(,(? addition-width op) ,left ,right)
+       (define sum (+ (integer-bytes->integer (value left env) #t #f)
+                      (integer-bytes->integer (value right env) #t #f)))
+       (bytes->immutable-bytes
+        (case (addition-width op)
+          [(4) (integer->integer-bytes (modulo sum (expt 2 32)) 4 #f #f)]
+          [(8) (integer->integer-bytes sum 8 #t #f)]))]
       [x (hash-ref env x)]))
   (define (statement stmt env)
     (match stmt

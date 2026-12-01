@@ -21,32 +21,62 @@ static int s64le_lt(const unsigned char left[8], const unsigned char right[8]) {
 C
   )
 
+(define s32le-add-helper
+  #<<C
+static void s32le_add(unsigned char *result, size_t width,
+                      const unsigned char left[4], const unsigned char right[4]) {
+    unsigned int left_extension = (left[3] & 0x80u) ? 0xffu : 0u;
+    unsigned int right_extension = (right[3] & 0x80u) ? 0xffu : 0u;
+    unsigned int carry = 0;
+    /* A four-byte result discards the carry. An eight-byte result adds the sign extensions. */
+    for (size_t i = 0; i < width; ++i) {
+        unsigned int sum = (i < 4 ? left[i] : left_extension)
+                         + (i < 4 ? right[i] : right_extension) + carry;
+        result[i] = (unsigned char)(sum & 0xffu);
+        carry = sum >> 8;
+    }
+}
+C
+  )
+
 (define (emit-c program [out (current-output-port)])
   (check-kernel program)
   (match-define `(define (,_ ,params ...) ,body) program)
   (define counter 0)
   (define needs-s64le-helper? #f)
+  (define needs-s32le-add-helper? #f)
   (define code (open-output-string))
   (define indent (make-parameter "    "))
   (define (line fmt . args)
     (apply fprintf code (string-append (indent) fmt "\n") args))
   (define (bounds p width)
     (line "if (!in_bounds(size, ~a, ~a)) return 0;" p width))
+  (define (make-snapshot width)
+    (define array (format "v~a" counter))
+    (set! counter (add1 counter))
+    ;; C11 arrays need a positive extent even for the empty snapshot.
+    (line "unsigned char ~a[~a];" array (max 1 width))
+    (snapshot array width))
   (define (value expr env)
     (match expr
       [`(memory-ref ,p ,n)
        (define addr (hash-ref env p))
-       (define array (format "v~a" counter))
-       (set! counter (add1 counter))
        (bounds addr n)
-       ;; C11 arrays need a positive extent even for the empty snapshot.
-       (line "unsigned char ~a[~a];" array (max 1 n))
-       (line "memcpy(~a, memory + ~a, ~a);" array addr n)
-       (snapshot array n)]
+       (define saved (make-snapshot n))
+       (line "memcpy(~a, memory + ~a, ~a);" (snapshot-array saved) addr n)
+       saved]
       [`(s64le<? ,left ,right)
        ;; Read both operands now. The pure comparison can wait until its use.
        (comparison (snapshot-array (value left env))
                    (snapshot-array (value right env)))]
+      [`(,(? addition-width op) ,left ,right)
+       (define left-array (snapshot-array (value left env)))
+       (define right-array (snapshot-array (value right env)))
+       (define width (addition-width op))
+       (define result (make-snapshot width))
+       (set! needs-s32le-add-helper? #t)
+       (line "s32le_add(~a, ~a, ~a, ~a);" (snapshot-array result) width left-array right-array)
+       result]
       [x (hash-ref env x)]))
   (define (branch stmt env)
     (parameterize ([indent (string-append (indent) "    ")])
@@ -83,6 +113,7 @@ C
   (display "static int in_bounds(size_t size, size_t offset, size_t width) {\n" out)
   (display "    return offset <= size && width <= size - offset;\n}\n\n" out)
   (when needs-s64le-helper? (fprintf out "~a\n\n" s64le-helper))
+  (when needs-s32le-add-helper? (fprintf out "~a\n\n" s32le-add-helper))
   (display "int lc_run(unsigned char *memory, size_t size,\n" out)
   (display "           const size_t *args, size_t count) {\n" out)
   (display (get-output-string code) out)
