@@ -16,19 +16,20 @@
   (define (body stmts env)
     (match stmts
       ['() '()]
-      [(cons (list 'define (? symbol? x) rhs) rest)
+      [`((define ,x ,rhs) . ,rest) #:when (symbol? x)
        (when (hash-has-key? env x) (bad "duplicate binding" x))
        (when (null? rest) (bad "expected a statement after the local definition" x))
        (list `(#%let ([,x ,(value rhs env)])
                 ,@(body rest (hash-set env x 'local))))]
-      [(cons (list 'set! x rhs) rest)
+      [`((set! ,x ,rhs) . ,rest)
        (unless (eq? (hash-ref env x #f) 'location)
          (bad "assignment needs a caller location" x))
        (cons `(memory-set! ,x ,(value rhs env)) (body rest env))]
       [_ (bad "expected a local definition or assignment" (car stmts))]))
   (match forms
-    [(list (list ': name (list '→ types ... 'Void))
-           (list 'define (list (? symbol? proc) args ...) stmts ..1))
+    [`((: ,name (→ ,types ... Void))
+       (define (,proc ,args ...) ,stmts ..1))
+     #:when (symbol? proc)
      (unless (eq? name proc) (bad "signature must name the defined procedure" name))
      (unless (and (= (length types) (length args))
                   (andmap (lambda (t) (equal? t '(Mutable-Box Int64))) types))

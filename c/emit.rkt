@@ -7,14 +7,14 @@
 
 (define (emit-c program [out (current-output-port)])
   (check-kernel program)
-  (match-define (list 'define (cons _ params) body ...) program)
+  (match-define `(define (,_ ,params ...) ,body ...) program)
   (define counter 0)
   (define (line fmt . args) (apply fprintf out (string-append "    " fmt "\n") args))
   (define (bounds p width)
     (line "if (!in_bounds(size, ~a, ~a)) return 0;" p width))
   (define (value expr env)
     (match expr
-      [(list 'memory-ref p n)
+      [`(memory-ref ,p ,n)
        (define addr (hash-ref env p))
        (define array (format "v~a" counter))
        (set! counter (add1 counter))
@@ -26,12 +26,12 @@
       [x (hash-ref env x)]))
   (define (statement stmt env)
     (match stmt
-      [(list 'memory-set! p rhs)
+      [`(memory-set! ,p ,rhs)
        (match-define (snapshot array width) (value rhs env))
        (define addr (hash-ref env p))
        (bounds addr width)
        (line "memcpy(memory + ~a, ~a, ~a);" addr array width)]
-      [(list '#%let (list (list x rhs)) nested ...)
+      [`(#%let ([,x ,rhs]) ,nested ...)
        (define extended (hash-set env x (value rhs env)))
        (for ([s (in-list nested)]) (statement s extended))]))
   (display "#include <limits.h>\n#include <stddef.h>\n#include <string.h>\n\n" out)

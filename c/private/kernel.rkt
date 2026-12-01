@@ -11,18 +11,23 @@
       (bad (format "expected a bound ~a" kind) name)))
   (define (value expr env)
     (match expr
-      [(list 'memory-ref p (? byte?)) (lookup env p 'address)]
-      [(? symbol? x) (lookup env x 'snapshot)]
+      [`(memory-ref ,p ,n) #:when (byte? n)
+       (lookup env p 'address)]
+      [x #:when (symbol? x)
+       (lookup env x 'snapshot)]
       [_ (bad "expected a snapshot or (memory-ref address byte-count)" expr)]))
   (define (statement stmt env)
     (match stmt
-      [(list 'memory-set! p v) (lookup env p 'address) (value v env)]
-      [(list '#%let (list (list (? symbol? x) rhs)) body ..1)
+      [`(memory-set! ,p ,v)
+       (lookup env p 'address)
+       (value v env)]
+      [`(#%let ([,x ,rhs]) ,body ..1) #:when (symbol? x)
        (value rhs env)
        (for ([s (in-list body)]) (statement s (hash-set env x 'snapshot)))]
       [_ (bad "expected memory-set! or a single-binding #%let" stmt)]))
   (match program
-    [(list 'define (list (? symbol?) (? symbol? params) ...) body ..1)
+    [`(define (,proc ,params ...) ,body ..1)
+     #:when (and (symbol? proc) (andmap symbol? params))
      (when (check-duplicates params) (bad "duplicate address parameter" params))
      (define env (for/hash ([p (in-list params)]) (values p 'address)))
      (for ([s (in-list body)]) (statement s env))]
