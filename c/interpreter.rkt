@@ -8,7 +8,7 @@
   (check-kernel program)
   (unless (and (bytes? memory) (not (immutable? memory)))
     (raise-argument-error 'interpret! "mutable bytes" memory))
-  (match-define `(define (,name ,params ...) ,body ...) program)
+  (match-define `(define (,name ,params ...) ,body) program)
   (unless (= (length params) (length addresses))
     (raise-arguments-error 'interpret!
                            "wrong number of byte offsets"
@@ -38,8 +38,9 @@
       [`(memory-set! ,p ,rhs)
        (define v (value rhs env))
        (bytes-copy! memory (offset p (bytes-length v) env) v)]
-      [`(#%let ([,x ,rhs]) ,nested ...)
-       (define extended (hash-set env x (value rhs env)))
-       (for ([s (in-list nested)]) (statement s extended))]))
+      [`(#%begin ,stmts ...)
+       (for ([s (in-list stmts)]) (statement s env))]
+      [`(#%let ([,x ,rhs]) ,nested)
+       (statement nested (hash-set env x (value rhs env)))]))
   (define env (make-immutable-hash (map cons params addresses)))
-  (for ([s (in-list body)]) (statement s env)))
+  (statement body env))

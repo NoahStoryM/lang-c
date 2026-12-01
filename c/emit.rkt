@@ -7,7 +7,7 @@
 
 (define (emit-c program [out (current-output-port)])
   (check-kernel program)
-  (match-define `(define (,_ ,params ...) ,body ...) program)
+  (match-define `(define (,_ ,params ...) ,body) program)
   (define counter 0)
   (define (line fmt . args) (apply fprintf out (string-append "    " fmt "\n") args))
   (define (bounds p width)
@@ -31,9 +31,10 @@
        (define addr (hash-ref env p))
        (bounds addr width)
        (line "memcpy(memory + ~a, ~a, ~a);" addr array width)]
-      [`(#%let ([,x ,rhs]) ,nested ...)
-       (define extended (hash-set env x (value rhs env)))
-       (for ([s (in-list nested)]) (statement s extended))]))
+      [`(#%begin ,stmts ...)
+       (for ([s (in-list stmts)]) (statement s env))]
+      [`(#%let ([,x ,rhs]) ,nested)
+       (statement nested (hash-set env x (value rhs env)))]))
   (display "#include <limits.h>\n#include <stddef.h>\n#include <string.h>\n\n" out)
   (display "_Static_assert(CHAR_BIT == 8, \"c/kernel requires octets\");\n\n" out)
   (display "static int in_bounds(size_t size, size_t offset, size_t width) {\n" out)
@@ -46,7 +47,7 @@
   (line "memcpy(p, args, sizeof p);")
   (define env (for/hash ([p (in-list params)] [i (in-naturals)])
                 (values p (format "p[~a]" i))))
-  (for ([s (in-list body)]) (statement s env))
+  (statement body env)
   (line "return 1;")
   (display "}\n" out))
 
