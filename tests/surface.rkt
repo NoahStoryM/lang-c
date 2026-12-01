@@ -32,11 +32,25 @@
         (#%let ([tmp (memory-ref a 8)])
           (memory-set! b tmp))))))
 
+(test-case "surface begin splices definitions and statements into the surrounding body"
+  (check-equal?
+   (lower '((: swap (→ (Mutable-Box Int64) (Mutable-Box Int64) Void))
+            (define (swap &a &b)
+              (begin
+                (begin (define tmp a))
+                (set! a b))
+              (begin)
+              (set! b tmp))))
+   handwritten:kernel))
+
 (test-case "annotation, address binding and assignment errors occur during lowering"
   (define signature '(: copy (→ (Mutable-Box Int64) Void)))
   (for ([definition (in-list '((define (wrong &a) (set! a a))
                                (define (copy a) (set! a a))
                                (define (copy &a &b) (set! a b))
                                (define (copy &a) (define x a) (set! x a))
-                               (define (copy &a) (set! a missing))))])
+                               (define (copy &a) (set! a missing))
+                               (define (copy &a) (begin))
+                               (define (copy &a) (define x a) (begin))
+                               (define (copy &a) (begin (define x a) (define x a)) (set! a x))))])
     (check-exn exn:fail:syntax? (λ () (lower (list signature definition))))))

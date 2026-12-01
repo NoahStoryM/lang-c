@@ -85,8 +85,9 @@ printf 'oldNEW...!' | "$work/probe" 0 3 6
 ## Prototype machine
 
 - One module defines one procedure. Surface parameters have type
-  `(Mutable-Box Int64)`, local definitions bind values in sequence, and
-  assignments write to parameter locations. The result is `Void`.
+  `(Mutable-Box Int64)`, local definitions bind values in sequence, `begin`
+  splices nested forms into the surrounding body, and assignments write to
+  parameter locations. The result is `Void`.
 - Kernel parameters are byte offsets. A procedure body and a single-binding
   `#%let` body are each one statement; `#%begin` sequences statements left to
   right with implicit memory. Values are local snapshots or `(memory-ref p n)`,

@@ -15,21 +15,26 @@
       [else (bad "expected a bound value name" x)]))
   (define (sequence stmts)
     (match stmts
+      ['() (bad "expected a nonempty procedure body" forms)]
       [`(,stmt) stmt]
       [_ `(#%begin ,@stmts)]))
   (define (body stmts env)
     (match stmts
       ['() '()]
+      [`((begin ,inner ...) . ,rest)
+       (body (append inner rest) env)]
       [`((define ,x ,rhs) . ,rest) #:when (symbol? x)
        (when (hash-has-key? env x) (bad "duplicate binding" x))
-       (when (null? rest) (bad "expected a statement after the local definition" x))
+       (define lowered-rest (body rest (hash-set env x 'local)))
+       (when (null? lowered-rest)
+         (bad "expected a statement after the local definition" x))
        (list `(#%let ([,x ,(value rhs env)])
-                ,(sequence (body rest (hash-set env x 'local)))))]
+                ,(sequence lowered-rest)))]
       [`((set! ,x ,rhs) . ,rest)
        (unless (eq? (hash-ref env x #f) 'location)
          (bad "assignment needs a caller location" x))
        (cons `(memory-set! ,x ,(value rhs env)) (body rest env))]
-      [_ (bad "expected a local definition or assignment" (car stmts))]))
+      [_ (bad "expected a local definition, assignment, or begin" (car stmts))]))
   (match forms
     [`((: ,name (→ ,types ... Void))
        (define (,proc ,args ...) ,stmts ..1))
