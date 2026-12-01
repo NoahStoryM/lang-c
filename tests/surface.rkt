@@ -1,7 +1,9 @@
 #lang racket/base
 (require rackunit "../c/private/surface.rkt" "../c/interpreter.rkt"
          (prefix-in surface: "../examples/swap.rkt")
-         (prefix-in handwritten: "../examples/swap-kernel.rkt"))
+         (prefix-in handwritten: "../examples/swap-kernel.rkt")
+         (prefix-in max2: "../examples/max2.rkt")
+         (prefix-in max2-hand: "../examples/max2-kernel.rkt"))
 
 (test-case "the surface module exports the handwritten kernel"
   (check-equal? surface:kernel handwritten:kernel)
@@ -42,6 +44,27 @@
               (begin)
               (set! b tmp))))
    handwritten:kernel))
+
+(test-case "max2! lowers to the handwritten branch and signed comparison"
+  (check-equal? max2:kernel max2-hand:kernel)
+  (check-equal?
+   (lower '((: copy (→ (Mutable-Box Int64) (Mutable-Box Int64) Void))
+            (define (copy &a &b)
+              (define smaller? (< a b))
+              (if smaller? (set! a b) (set! b a)))))
+   '(define (copy a b)
+      (#%let ([smaller? (s64le<? (memory-ref a 8) (memory-ref b 8))])
+        (#%if smaller? (memory-set! a (memory-ref b 8)) (memory-set! b (memory-ref a 8)))))))
+
+(test-case "surface contexts enforce Boolean and Int64"
+  (define signature '(: copy (→ (Mutable-Box Int64) (Mutable-Box Int64) Void)))
+  (for ([stmt (in-list '((if a (set! a b) (set! b a))
+                         (set! a (< a b))
+                         (if (< a (< a b)) (set! a b) (set! b a))))]
+        [message (in-list '(#rx"expected Boolean, got Int64"
+                            #rx"expected Int64, got Boolean"
+                            #rx"expected Int64, got Boolean"))])
+    (check-exn message (λ () (lower (list signature `(define (copy &a &b) ,stmt)))))))
 
 (test-case "annotation, address binding and assignment errors occur during lowering"
   (define signature '(: copy (→ (Mutable-Box Int64) Void)))

@@ -87,15 +87,22 @@ printf 'oldNEW...!' | "$work/probe" 0 3 6
 - One module defines one procedure. Surface parameters have type
   `(Mutable-Box Int64)`, local definitions bind values in sequence, `begin`
   splices nested forms into the surrounding body, and assignments write to
-  parameter locations. The result is `Void`.
+  parameter locations. The result is `Void`. In [the conditional example](examples/max2.rkt),
+  binary `<` accepts two `Int64` values, and its `Boolean` result is the test of
+  a statement `if`.
 - Kernel parameters are byte offsets. A procedure body and a single-binding
   `#%let` body are each one statement; `#%begin` sequences statements left to
-  right with implicit memory. Values are local snapshots or `(memory-ref p n)`,
-  where this prototype accepts literal counts from 0 to 255. A `memory-set!`
-  writes exactly the byte length of its right-hand value.
+  right with implicit memory. A `(memory-ref p n)` produces a snapshot, with
+  literal counts from 0 to 255. A `memory-set!` writes exactly the byte length
+  of its right-hand snapshot.
+- In [the handwritten kernel](examples/max2-kernel.rkt), `s64le<?` reads its
+  two operands left to right and compares the eight-byte snapshots as signed
+  little-endian two's-complement integers. Its Boolean result can be bound
+  with `#%let` or used directly by `#%if`. Only the selected statement runs,
+  including its memory checks, as exercised by [the branch probe](examples/branch-probe.rkt).
 - The host supplies a contiguous region of eight-bit bytes. Offsets may
-  coincide, overlap or be unaligned. The swap fixtures encode signed Int64
-  in little-endian order. The kernel copies bytes without decoding them.
+  coincide, overlap or be unaligned. Loads and stores copy raw bytes. The
+  integer interpretation comes from the comparison operation.
 - Each emitted translation unit exports
   `int lc_run(unsigned char *memory, size_t size, const size_t *args, size_t count)`.
   The host supplies valid buffers for the declared lengths (a non-null memory

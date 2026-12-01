@@ -3,7 +3,7 @@
 (provide interpret!)
 
 ;; The host supplies the region once, at entry. Only addresses appear among
-;; the procedure's arguments. Bindings in env are offsets or immutable bytes.
+;; the procedure's arguments. Bindings in env are offsets, snapshots, or Booleans.
 (define (interpret! program memory . addresses)
   (check-kernel program)
   (unless (and (bytes? memory) (not (immutable? memory)))
@@ -32,6 +32,9 @@
       [`(memory-ref ,p ,n)
        (define i (offset p n env))
        (bytes->immutable-bytes (subbytes memory i (+ i n)))]
+      [`(s64le<? ,left ,right)
+       (< (integer-bytes->integer (value left env) #t #f)
+          (integer-bytes->integer (value right env) #t #f))]
       [x (hash-ref env x)]))
   (define (statement stmt env)
     (match stmt
@@ -41,6 +44,8 @@
       [`(#%begin ,stmts ...)
        (for ([s (in-list stmts)]) (statement s env))]
       [`(#%let ([,x ,rhs]) ,nested)
-       (statement nested (hash-set env x (value rhs env)))]))
+       (statement nested (hash-set env x (value rhs env)))]
+      [`(#%if ,test ,consequent ,alternate)
+       (statement (if (value test env) consequent alternate) env)]))
   (define env (make-immutable-hash (map cons params addresses)))
   (statement body env))
