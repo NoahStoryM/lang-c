@@ -18,3 +18,91 @@ This repository is an experiment in designing a C-like language in Racket. The p
 In this design sketch, `a` and `b` name the caller's locations. The local `tmp` remembers the initial value read from `a`. What happens when the caller passes the same location twice?
 
 The first experiment will compare a handwritten kernel program with the kernel program produced from this example, run them in a reference interpreter, and inspect the C emitted for the same operations.
+
+## Run the experiment
+
+From the repository root, with Racket and a C11 compiler named `cc` on
+`PATH`, add this checkout to Racket's collection search path for the shell:
+
+```sh
+export PLTCOLLECTS="$PWD:"
+raco test tests/
+```
+
+[The surface module](examples/swap.rkt) contains the first example verbatim.
+Running either language module prints its kernel as a loadable module.
+The following commands go through that printed file on the way to C:
+
+```sh
+work=$(mktemp -d)
+racket examples/swap-kernel.rkt > "$work/hand.rkt"
+racket examples/swap.rkt > "$work/lowered.rkt"
+diff -u "$work/hand.rkt" "$work/lowered.rkt"
+cat "$work/lowered.rkt"
+racket -l c/emit -- "$work/lowered.rkt" > "$work/swap.c"
+cat "$work/swap.c"
+cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic "$work/swap.c" tests/driver.c -o "$work/swap"
+printf '\003\0\0\0\0\0\0\0\007\0\0\0\0\0\0\0' | "$work/swap" 0 8 | od -An -tu1
+printf '\003\0\0\0\0\0\0\0' | "$work/swap" 0 0 | od -An -tu1
+```
+
+The first image contains the little-endian words 7 and 3. The second contains
+the single word 3. Both readers also export the same kernel datum as `kernel`.
+A Racket caller can run it with its own mutable byte string:
+
+```racket
+(require c/interpreter (prefix-in s: "examples/swap.rkt"))
+(define region (bytes-copy #"abcdefghABCDEFGH"))
+(interpret! s:kernel region 0 8)
+region ; => #"ABCDEFGHabcdefgh"
+```
+
+## Trace the two assignments
+
+The two `(Mutable-Box Int64)` annotations determine the eight-byte read
+widths. The caller supplies byte offsets for `&a` and `&b`. The kernel
+parameters `a` and `b` hold those offsets for the duration of the call.
+
+| Surface form | Kernel operation | Generated C effect |
+| --- | --- | --- |
+| `(define tmp a)` | Bind `tmp` to `(memory-ref a 8)` | Copy eight bytes from `memory + p[0]` into local array `v0`. |
+| `(set! a b)` | `(memory-set! a (memory-ref b 8))` | Copy the bytes at `p[1]` into `v1`, then copy `v1` to `memory + p[0]`. |
+| `(set! b tmp)` | `(memory-set! b tmp)` | Copy the saved `v0` to `memory + p[1]`. |
+
+The interpreter similarly copies the bytes when it evaluates each read.
+Even if the two offsets coincide, both stores address the caller's region
+and neither touches the saved value. The separate [snapshot probe](examples/snapshot-kernel.rkt)
+makes that property observable. It saves three bytes, overwrites their
+source, then writes the saved value to a third location:
+
+```sh
+racket -l c/emit -- examples/snapshot-kernel.rkt > "$work/probe.c"
+cc -std=c11 -O2 "$work/probe.c" tests/driver.c -o "$work/probe"
+printf 'oldNEW...!' | "$work/probe" 0 3 6
+# NEWNEWold!
+```
+
+## Prototype machine
+
+- One module defines one procedure. Surface parameters have type
+  `(Mutable-Box Int64)`, local definitions bind values in sequence, and
+  assignments write to parameter locations. The result is `Void`.
+- Kernel parameters are byte offsets. A single-binding `#%let` names a
+  snapshot. Values are local snapshots or `(memory-ref p n)`, where this
+  prototype accepts literal counts from 0 to 255. A `memory-set!` writes
+  exactly the byte length of its right-hand value. Kernel bodies execute
+  left to right with implicit memory.
+- The host supplies a contiguous region of eight-bit bytes. Offsets may
+  coincide, overlap or be unaligned. The swap fixtures encode signed Int64
+  in little-endian order. The kernel copies bytes without decoding them.
+- Each emitted translation unit exports
+  `int lc_run(unsigned char *memory, size_t size, const size_t *args, size_t count)`.
+  The host supplies valid buffers for the declared lengths (a non-null memory
+  base even for an empty region). The procedure captures the offsets at entry.
+  It returns 1 on success and 0 on wrong arity or a failed bounds check.
+  The interpreter raises an exception on failure. Earlier writes remain
+  visible. A zero-byte access at the end of the region succeeds.
+- The small test driver takes up to three decimal offsets on the command line
+  and a binary image of up to 256 bytes on stdin. It writes the entire final
+  image to stdout. The tests compare it with the interpreter and the expected
+  bytes, including the bytes left after a later store fails.
