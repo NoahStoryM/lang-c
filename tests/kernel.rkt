@@ -49,3 +49,18 @@
                                           (memory-set! p x))
                                         (memory-set! p x)))))])
     (check-exn exn:fail:syntax? (λ () (check-kernel bad)))))
+
+(test-case "a kernel branch requires a Boolean and comparisons require eight-byte snapshots"
+  (define store '(memory-set! p (memory-ref p 1)))
+  (for ([test (in-list '((memory-ref p 8) (s64le<? (memory-ref p 4) (memory-ref p 8))))]
+        [message (in-list '(#rx"expects a Boolean" #rx"expects an eight-byte snapshot"))])
+    (check-exn message (λ () (check-kernel `(define (f p) (#%if ,test ,store ,store))))))
+  (check-exn #rx"expects an eight-byte snapshot"
+             (λ ()
+               (check-kernel `(define (f p)
+                                (#%let ([short (memory-ref p 4)])
+                                  (#%if (s64le<? short (memory-ref p 8)) ,store ,store))))))
+  (check-exn #rx"expects a snapshot"
+             (λ ()
+               (check-kernel '(define (f p)
+                                (memory-set! p (s64le<? (memory-ref p 8) (memory-ref p 8))))))))
