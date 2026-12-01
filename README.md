@@ -98,6 +98,22 @@ bytes, and `s32le-add-wide` sign-extends the inputs and writes their exact
 sum in eight bytes. A local still evaluates at its binding, so a later write
 to either input leaves the saved sum intact.
 
+## Define a surface rule
+
+A module can define its own surface forms with `define-syntax` and
+`syntax-rules`. [The wide example](examples/store-once.rkt) defines `store-once!`
+and calls `(store-once! tmp (+ x y))`. The rule binds its own `tmp` to the
+sum and writes that value to the caller's `tmp`. Run
+`racket examples/store-once.rkt` to see `(memory-set! tmp tmp.1)`.
+The destination has type `Int64`, so the addition saved in `tmp.1` is wide.
+[The narrow example](examples/store-once-narrow.rkt) changes only the
+destination type to `Int32`.
+
+[The two-call example](examples/store-twice.rkt) prints two local bindings,
+`tmp.1` and `tmp.2`. Its second addition reads `(memory-ref tmp 4)` from
+the caller's location and reads the `x` written by the first invocation.
+Each local receives the width required by its own assignment.
+
 ## Prototype machine
 
 - One module defines one procedure. Surface parameters have type
