@@ -65,9 +65,9 @@ parameters `a` and `b` hold those offsets for the duration of the call.
 
 | Surface form | Kernel operation | Generated C effect |
 | --- | --- | --- |
-| `(define tmp a)` | Bind `tmp` to `(memory-ref a 8)` | Copy eight bytes from `memory + p[0]` into local array `v0`. |
-| `(set! a b)` | `(memory-set! a (memory-ref b 8))` | Copy the bytes at `p[1]` into `v1`, then copy `v1` to `memory + p[0]`. |
-| `(set! b tmp)` | `(memory-set! b tmp)` | Copy the saved `v0` to `memory + p[1]`. |
+| `(define tmp a)` | Bind `tmp` to `(memory-ref a 8)` | Copy eight bytes from `memory + p0` into local array `v0`. |
+| `(set! a b)` | `(memory-set! a (memory-ref b 8))` | Copy the bytes at `p1` into `v1`, then copy `v1` to `memory + p0`. |
+| `(set! b tmp)` | `(memory-set! b tmp)` | Copy the saved `v0` to `memory + p1`. |
 
 The interpreter similarly copies the bytes when it evaluates each read.
 Even if the two offsets coincide, both stores address the caller's region
@@ -114,16 +114,53 @@ destination type to `Int32`.
 the caller's location and reads the `x` written by the first invocation.
 Each local receives the width required by its own assignment.
 
+## Call another procedure
+
+[The addition module](examples/add-and-store.rkt) defines `add-wide` with
+two `Int32` value parameters and an `Int64` result. Its final expression
+`(+ x y)` therefore selects wide addition. The second procedure reads its
+caller locations, passes the two snapshots to `add-wide`, and writes the
+returned eight bytes to its output location. Print the module with
+`racket examples/add-and-store.rkt`.
+
+Each signature precedes its definition. All signatures are available when
+checking procedure bodies, including forward calls. A value parameter takes
+an `Int32`, `Int64` or `Boolean`. A location parameter takes an explicit
+`&p` argument of the same box type. Calls evaluate operands from left to
+right. A scalar procedure returns its final expression (or the result of
+the selected final branch). A statement call requires a `Void` result.
+The direct-call graph must be acyclic in this prototype.
+
+The printed `#%procedures` form lists procedures in source order, with
+parameter and result representations: `address`, byte widths `4` and `8`,
+`boolean`, and the result-only `void`. A `#%call` takes the callee name
+and actual arguments. A terminal `#%return` supplies the scalar result.
+The final definition is the host entry. A single address-only procedure
+returning `Void` still prints in the original short form.
+
+Both `lc_run` and `interpret!` accept a region and byte offsets. At the
+entry boundary each offset supplies either a location or the source of a
+scalar snapshot. For a scalar result, append one destination offset after
+the arguments. The result is stored there upon success. Boolean slots use
+one byte (nonzero means true on input, outputs are 0 or 1). A failure,
+including a bad result destination, preserves completed stores.
+Inside the generated C each procedure returns an integer success flag.
+Its caller allocates separate temporary storage for its scalar result.
+
+[The snapshot example](examples/call-snapshot.rkt) saves the first
+argument before the second argument changes its source.
+[The Boolean example](examples/call-condition.rkt) makes a successful
+false comparison and a failed read observable through different final images.
+
 ## Prototype machine
 
-- One module defines one procedure. Surface parameters have type
-  `(Mutable-Box Int32)` or `(Mutable-Box Int64)`. Local definitions bind values
+- Surface location parameters have type `(Mutable-Box Int32)` or `(Mutable-Box Int64)`. Local definitions bind values
   in sequence. `begin` splices nested forms into the surrounding body, and
-  assignments write to parameter locations. The result is `Void`.
+  assignments write to parameter locations.
   In [the conditional example](examples/max2.rkt),
   binary `<` accepts two `Int64` values, and its `Boolean` result is the test of
   a statement `if`.
-- Kernel parameters are byte offsets. A procedure body and a single-binding
+- Kernel address parameters are byte offsets. A procedure body and a single-binding
   `#%let` body are each one statement; `#%begin` sequences statements left to
   right with implicit memory. A `(memory-ref p n)` produces a snapshot, with
   literal counts from 0 to 255. A `memory-set!` writes exactly the byte length
