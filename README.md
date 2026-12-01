@@ -123,6 +123,12 @@ caller locations, passes the two snapshots to `add-wide`, and writes the
 returned eight bytes to its output location. Print the module with
 `racket examples/add-and-store.rkt`.
 
+Procedure names are distinct from rule names and the built-in forms
+`define`, `begin`, `set!`, `if`, `ann`, `+` and `<`.
+An identifier such as `&saved` can name a local snapshot. A reference
+first looks up that whole identifier in its lexical scope. When it has
+no value binding, the prefix on `&p` requests the caller location `p`.
+
 Each signature precedes its definition. All signatures are available when
 checking procedure bodies, including forward calls. A value parameter takes
 an `Int32`, `Int64` or `Boolean`. A location parameter takes an explicit

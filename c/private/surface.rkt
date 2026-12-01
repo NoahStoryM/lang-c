@@ -7,6 +7,8 @@
 ;; An unresolved call is also the result type shared by its local bindings.
 (struct addition (form left right [result-type #:mutable]))
 
+(struct forwarded-address (name) #:transparent)
+
 (define (location-type type)
   (match type
     [`(Mutable-Box ,t) #:when (memq t '(Int32 Int64)) t]
@@ -16,8 +18,11 @@
   (define sources (make-hasheq))
   (define (read-form stx)
     (define items (syntax->list stx))
-    (define form (if items (map read-form items) (syntax->datum stx)))
-    (when (pair? form) (hash-set! sources form stx))
+    (define form
+      (cond [(syntax-property stx 'c:forwarded-address) => forwarded-address]
+            [items (map read-form items)]
+            [else (syntax->datum stx)]))
+    (when (or (pair? form) (forwarded-address? form)) (hash-set! sources form stx))
     form)
   (define forms (if (syntax? input) (read-form input) input))
   (define (bad message form)
@@ -38,7 +43,12 @@
     (define args
       (for/list ([t (in-list types)] [arg (in-list (cdr expr))])
         (cond [(location-type t)
-               (define p (parameter-name arg))
+               (define p
+                 (cond [(forwarded-address? arg) (forwarded-address-name arg)]
+                       ;; Direct callers of lower can also supply unexpanded forms.
+                       [(not (hash-has-key? env arg))
+                        (parameter-name arg)]
+                       [else (bad "expected a forwarded location" expr)]))
                (unless (equal? t (hash-ref env p #f)) (bad "location argument type mismatch" expr))
                p]
               [else (check-value arg t env)])))
@@ -141,6 +151,8 @@
         ['() '()]
         [`((: ,name (→ ,types ... ,result)) (define (,proc ,args ...) ,stmts ..1) . ,rest)
          (unless (and (symbol? name) (eq? name proc)) (bad "signature must name its procedure" name))
+         (when (memq name '(define begin set! if ann + <))
+           (bad "reserved procedure name" (car remaining)))
          (when (hash-has-key? signatures name) (bad "duplicate procedure" name))
          (unless (and (= (length types) (length args))
                       (andmap (λ (t) (or (location-type t) (scalar? t))) types)

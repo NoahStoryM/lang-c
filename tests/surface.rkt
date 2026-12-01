@@ -161,3 +161,10 @@
               ((: f (→ Int32 Int32)) (define (f x) (f x)))))])
     (with-check-info (['definition d])
       (check-exn exn:fail:syntax? (λ () (lower (append helpers d)))))))
+
+(test-case "reserved procedure names are rejected independently of arity"
+  (for* ([name '(define begin set! if ann + <)] [params '((x) (x y))])
+    (define types (map (λ (_) 'Int32) params))
+    (check-exn #rx"reserved procedure name"
+               (λ () (lower `((: ,name (→ ,@types Int32))
+                              (define (,name ,@params) x)))))))

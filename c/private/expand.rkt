@@ -51,10 +51,15 @@
       (walk (internal-definition-context-add-scopes child x) child call))
     (syntax-parse form
       [x:id
-       (define location (address-name #'x))
-       (if location
-           (datum->syntax form (prefixed (syntax-e (reference location ctx))) site)
-           (reference #'x ctx))]
+       (define exact (binding #'x ctx))
+       (cond [(symbol? exact) (datum->syntax form exact site)]
+             [(address-name #'x)
+              => (λ (location)
+                   ;; Keep the resolved address distinct from a same-spelled
+                   ;; snapshot even after the type checker erases syntax scopes.
+                   (syntax-property form 'c:forwarded-address
+                                    (syntax-e (reference location ctx))))]
+             [else (raise-syntax-error 'c "expected a bound value name" form)])]
       [(head:id . args)
        (define head-binding (binding #'head ctx))
        (cond
@@ -84,6 +89,8 @@
       [_ (raise-syntax-error 'c "expected a surface form" site)]))
   (syntax-parse (internal-definition-context-add-scopes ctx (mark-source proc))
     [((~datum define) (name:id param:id ...) stmt ...+)
+     (when (surface-rule? (binding #'name ctx))
+       (raise-syntax-error 'c "procedure name already bound to a surface rule" #'name))
      (define params
        (for/list ([arg (in-list (syntax->list #'(param ...)))])
          (define location (address-name arg))
