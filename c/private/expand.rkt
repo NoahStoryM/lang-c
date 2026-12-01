@@ -1,0 +1,83 @@
+#lang racket/base
+(require racket/match syntax/parse)
+(provide (struct-out surface-rule) expand-procedure)
+
+;; Only user rules registered by the module front end are transformers here.
+(struct surface-rule (transform))
+
+(define (expand-procedure proc)
+  ;; Keep the actual source of each pattern argument through substitution.
+  ;; A form constructed by a template inherits the nearest invoking site.
+  (define source-key (gensym 'source))
+  (define (mark-source stx)
+    (define items (syntax->list stx))
+    (syntax-property (if items (datum->syntax stx (map mark-source items) stx stx) stx)
+                     source-key stx))
+  (define used (make-hasheq))
+  (define ctx (syntax-local-make-definition-context))
+  (define (binding id ctx)
+    (syntax-local-value id (λ () #f) ctx))
+  ;; A lexical binding's transformer-phase value is its printable kernel name.
+  ;; Racket resolves scopes both for these lookups and for syntax-rules literals.
+  (define (bind! id ctx)
+    (define binder (syntax-local-identifier-as-binding id ctx))
+    (when (symbol? (binding binder ctx))
+      (raise-syntax-error 'c "duplicate binding" id))
+    (define base (syntax-e binder))
+    (define name
+      (let loop ([i 0])
+        (define candidate (if (zero? i) base (string->symbol (format "~a.~a" base i))))
+        (if (or (hash-has-key? used candidate) (memq candidate '(+ <)))
+            (loop (add1 i))
+            candidate)))
+    (hash-set! used name #t)
+    (syntax-local-bind-syntaxes (list binder) #`(quote #,name) ctx)
+    name)
+  (define (reference id ctx)
+    (define name (binding id ctx))
+    (unless (symbol? name) (raise-syntax-error 'c "expected a bound value name" id))
+    (datum->syntax id name id))
+  (define (walk form ctx [call #f])
+    (define site (or (syntax-property form source-key) call form))
+    (define (rebuild items) (datum->syntax form items site))
+    (define (sub x) (walk x ctx call))
+    (define (branch x)
+      (define child (syntax-local-make-definition-context ctx))
+      (walk (internal-definition-context-add-scopes child x) child call))
+    (syntax-parse form
+      [x:id (reference #'x ctx)]
+      [(head:id . args)
+       (define head-binding (binding #'head ctx))
+       (cond
+         [(surface-rule? head-binding)
+          (walk (syntax-local-apply-transformer (surface-rule-transform head-binding) #'head
+                                                'expression ctx form)
+                ctx site)]
+         [(and (symbol? head-binding) (memq (syntax-e #'head) '(+ <)))
+          (raise-syntax-error 'c (format "expected ~a to name the ~a operator" (syntax-e #'head)
+                                         (if (eq? (syntax-e #'head) '+) "addition" "comparison"))
+                              site)]
+         [else
+          (syntax-parse form
+            #:datum-literals (define if ann)
+            [(define x:id rhs)
+             (define rhs* (sub #'rhs))
+             (rebuild (list #'define (bind! #'x ctx) rhs*))]
+            [(if test yes no) (rebuild (list #'if (sub #'test) (branch #'yes) (branch #'no)))]
+            [(ann arg type) (rebuild (list #'ann (sub #'arg) #'type))]
+            ;; All other operands share the current context, including the
+            ;; statements of a spliced begin and the target of a set!.
+            [(_ arg ...) (rebuild (cons #'head (map sub (syntax->list #'(arg ...)))))]
+            [_ (raise-syntax-error 'c "unknown or malformed surface form" site)])])]
+      [_ (raise-syntax-error 'c "expected a surface form" site)]))
+  (syntax-parse (internal-definition-context-add-scopes ctx (mark-source proc))
+    [((~datum define) (name:id param:id ...) stmt ...+)
+     (define params
+       (for/list ([arg (in-list (syntax->list #'(param ...)))])
+         (match (regexp-match #rx"^&(.+)$" (symbol->string (syntax-e arg)))
+           [(list _ stem)
+            (define id (datum->syntax arg (string->symbol stem) arg))
+            (string->symbol (format "&~a" (bind! id ctx)))]
+           [_ (raise-syntax-error 'c "expected an & parameter" arg)])))
+     #`(define (name #,@params) #,@(map (λ (s) (walk s ctx)) (syntax->list #'(stmt ...))))]
+    [_ (raise-syntax-error 'c "expected a procedure definition" proc)]))
