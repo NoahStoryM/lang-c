@@ -131,3 +131,36 @@
   (check-machine 'empty '(define (f p) (memory-set! p (memory-ref p 0)))
                  (list (trial "at end" #"!" '(1) #"!" #t)
                        (trial "past end" #"!" '(2) #"!" #f))))
+
+;; Run the language's printer, then load its output with the kernel reader.
+(define (reload-printed-kernel source)
+  (define path (make-temporary-file "printed-kernel~a.rkt"))
+  (dynamic-wind
+    void
+    (λ ()
+      (with-output-to-file path #:exists 'truncate
+        (λ () (dynamic-require `(submod ,source main) #f)))
+      (dynamic-require path 'kernel))
+    (λ () (delete-file path))))
+
+(define-runtime-path store-once "../examples/store-once.rkt")
+(define-runtime-path store-once-narrow "../examples/store-once-narrow.rkt")
+(define-runtime-path store-twice "../examples/store-twice.rkt")
+
+(test-case "assignment to the caller's tmp selects wide addition through a rule"
+  (define inputs (words32 2147483647 1))
+  (check-machine 'macro-wide (reload-printed-kernel store-once)
+                 (list (trial "eight-byte output" (bytes-append inputs (words 42)) '(0 4 8)
+                              (bytes-append inputs (words 2147483648)) #t))))
+
+(test-case "changing only the output type selects wrapping addition through the same rule"
+  (define inputs (words32 2147483647 1))
+  (check-machine 'macro-narrow (reload-printed-kernel store-once-narrow)
+                 (list (trial "four-byte output" (bytes-append inputs (words32 42) #"tail") '(0 4 8)
+                              (bytes-append inputs (words32 -2147483648) #"tail") #t))))
+
+(test-case "each invocation binds its own tmp and can read the caller's tmp"
+  (check-machine 'macro-twice (reload-printed-kernel store-twice)
+                 (list (trial "narrow store followed by wide store"
+                              (bytes-append (words32 2147483647 1) (words 42)) '(0 4 8)
+                              (bytes-append (words32 -2147483648 1) (words -2147483647)) #t))))
