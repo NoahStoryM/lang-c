@@ -18,4 +18,4 @@
                                (define (copy &a &b) (set! a b))
                                (define (copy &a) (define x a) (set! x a))
                                (define (copy &a) (set! a missing))))])
-    (check-exn exn:fail? (lambda () (lower (list signature definition))))))
+    (check-exn exn:fail:syntax? (λ () (lower (list signature definition))))))

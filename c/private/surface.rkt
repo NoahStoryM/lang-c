@@ -3,7 +3,7 @@
 (provide lower)
 
 (define (lower forms)
-  (define (bad message form) (error 'c "~a: ~s" message form))
+  (define (bad message form) (raise-syntax-error 'c message form))
   (define (parameter-name param)
     (match (and (symbol? param) (regexp-match #rx"^&(.+)$" (symbol->string param)))
       [(list _ name) (string->symbol name)]
@@ -32,7 +32,7 @@
      #:when (symbol? proc)
      (unless (eq? name proc) (bad "signature must name the defined procedure" name))
      (unless (and (= (length types) (length args))
-                  (andmap (lambda (t) (equal? t '(Mutable-Box Int64))) types))
+                  (andmap (λ (t) (equal? t '(Mutable-Box Int64))) types))
        (bad "expected (Mutable-Box Int64) for each parameter" types))
      (define params (map parameter-name args))
      (define env (for/hash ([p (in-list params)]) (values p 'location)))

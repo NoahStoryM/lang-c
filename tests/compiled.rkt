@@ -6,10 +6,10 @@
          (prefix-in snapshot: "../examples/snapshot-kernel.rkt"))
 
 (define-runtime-path driver "driver.c")
-(define cc (or (find-executable-path "cc") (error 'compiled "cc required on PATH")))
+(define cc (or (find-executable-path "cc") (raise-user-error 'compiled "cc required on PATH")))
 (struct trial (label initial offsets expected success?) #:transparent)
 (define (words . ns)
-  (apply bytes-append (map (lambda (n) (integer->integer-bytes n 8 #t #f)) ns)))
+  (apply bytes-append (map (λ (n) (integer->integer-bytes n 8 #t #f)) ns)))
 (define swaps
   (list (trial "distinct" (words 3 7) '(0 8) (words 7 3) #t)
         (trial "same" (words 3) '(0 0) (words 3) #t)
@@ -22,16 +22,16 @@
   (define dir (make-temporary-file "lang-c~a" 'directory))
   (dynamic-wind
     void
-    (lambda ()
+    (λ ()
       (define source (build-path dir "generated.c"))
       (define exe (build-path dir "run"))
-      (call-with-output-file source (lambda (out) (emit-c kernel out)))
+      (call-with-output-file source (λ (out) (emit-c kernel out)))
       (unless (system* cc "-std=c11" "-O2" "-Wall" "-Wextra" "-Werror" "-pedantic"
                        source driver "-o" exe)
-        (error 'compiled "failed to build ~a" label))
+        (raise-user-error 'compiled "failed to build ~a" label))
       (for ([t (in-list cases)])
         (check-trial label kernel exe t)))
-    (lambda () (delete-directory/files dir))))
+    (λ () (delete-directory/files dir))))
 
 (define (check-trial label kernel exe t)
   (define initial (trial-initial t))
@@ -41,7 +41,7 @@
   (with-check-info (['program label] ['case (trial-label t)])
     (if (trial-success? t)
         (apply interpret! kernel memory offsets)
-        (check-exn #rx"out-of-bounds" (lambda () (apply interpret! kernel memory offsets))))
+        (check-exn exn:fail:contract? (λ () (apply interpret! kernel memory offsets))))
     (check-equal? memory (trial-expected t))
     (define status
       (parameterize ([current-input-port (open-input-bytes initial)]

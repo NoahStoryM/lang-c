@@ -19,7 +19,7 @@
 
 (test-case "bounds are checked at each access"
   (define memory (make-bytes 2 42))
-  (check-exn #rx"out-of-bounds" (lambda () (interpret! swap:kernel memory 0 1)))
+  (check-exn exn:fail:contract? (λ () (interpret! swap:kernel memory 0 1)))
   (check-equal? memory (bytes 42 42)))
 
 (test-case "addresses and snapshots have distinct uses"
@@ -27,4 +27,4 @@
                         (define (f p) (memory-set! p p))
                         (define (f p) (memory-set! missing (memory-ref p 1)))
                         (define (f p) (memory-set! p (memory-ref p -1)))))])
-    (check-exn exn:fail? (lambda () (check-kernel bad)))))
+    (check-exn exn:fail:syntax? (λ () (check-kernel bad)))))

@@ -6,7 +6,7 @@
 (define-syntax (kernel-begin stx)
   (syntax-case stx ()
     [(_ form)
-     (with-handlers ([exn:fail? (lambda (e) (raise-syntax-error #f (exn-message e) #'form))])
+     (with-handlers ([exn:fail:syntax? (λ (e) (raise-syntax-error #f (exn-message e) #'form))])
        (check-kernel (syntax->datum #'form))
        (with-syntax ([name (datum->syntax stx 'kernel)])
          #'(kernel-module name form)))]

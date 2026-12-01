@@ -9,13 +9,23 @@
   (unless (and (bytes? memory) (not (immutable? memory)))
     (raise-argument-error 'interpret! "mutable bytes" memory))
   (match-define `(define (,name ,params ...) ,body ...) program)
-  (unless (and (= (length params) (length addresses))
-               (andmap exact-nonnegative-integer? addresses))
-    (error 'interpret! "expected ~a byte offsets for ~a" (length params) name))
+  (unless (= (length params) (length addresses))
+    (raise-arguments-error 'interpret!
+                           "wrong number of byte offsets"
+                           "procedure" name
+                           "expected" (length params)
+                           "given" (length addresses)))
+  (for ([addr (in-list addresses)])
+    (unless (exact-nonnegative-integer? addr)
+      (raise-argument-error 'interpret! "exact-nonnegative-integer?" addr)))
   (define (offset p n env)
     (define i (hash-ref env p))
     (unless (<= (+ i n) (bytes-length memory))
-      (error 'interpret! "out-of-bounds memory access at ~a for ~a bytes" i n))
+      (raise-arguments-error 'interpret!
+                             "out-of-bounds memory access"
+                             "offset" i
+                             "width" n
+                             "region size" (bytes-length memory)))
     i)
   (define (value expr env)
     (match expr
