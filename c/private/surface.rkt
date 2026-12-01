@@ -13,6 +13,10 @@
       [(location) `(memory-ref ,x 8)]
       [(local) x]
       [else (bad "expected a bound value name" x)]))
+  (define (sequence stmts)
+    (match stmts
+      [`(,stmt) stmt]
+      [_ `(#%begin ,@stmts)]))
   (define (body stmts env)
     (match stmts
       ['() '()]
@@ -20,7 +24,7 @@
        (when (hash-has-key? env x) (bad "duplicate binding" x))
        (when (null? rest) (bad "expected a statement after the local definition" x))
        (list `(#%let ([,x ,(value rhs env)])
-                ,@(body rest (hash-set env x 'local))))]
+                ,(sequence (body rest (hash-set env x 'local)))))]
       [`((set! ,x ,rhs) . ,rest)
        (unless (eq? (hash-ref env x #f) 'location)
          (bad "assignment needs a caller location" x))
@@ -36,5 +40,5 @@
        (bad "expected (Mutable-Box Int64) for each parameter" types))
      (define params (map parameter-name args))
      (define env (for/hash ([p (in-list params)]) (values p 'location)))
-     (check-kernel `(define (,proc ,@params) ,@(body stmts env)))]
+     (check-kernel `(define (,proc ,@params) ,(sequence (body stmts env))))]
     [_ (bad "expected a signature and a procedure definition" forms)]))

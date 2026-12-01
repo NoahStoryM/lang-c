@@ -22,9 +22,30 @@
   (check-exn exn:fail:contract? (λ () (interpret! swap:kernel memory 0 1)))
   (check-equal? memory (bytes 42 42)))
 
-(test-case "addresses and snapshots have distinct uses"
+(test-case "#%begin sequences nested #%let scopes"
+  (define program
+    '(define (copy-then-overwrite a b c)
+       (#%begin
+         (#%let ([tmp (memory-ref a 3)])
+           (memory-set! b tmp))
+         (memory-set! c (memory-ref b 3)))))
+  (define memory (bytes-copy #"abc......"))
+  (interpret! program memory 0 3 6)
+  (check-equal? memory #"abcabcabc"))
+
+(test-case "addresses, snapshots, and single-body forms are checked"
   (for ([bad (in-list '((define (f p p) (memory-set! p (memory-ref p 1)))
                         (define (f p) (memory-set! p p))
                         (define (f p) (memory-set! missing (memory-ref p 1)))
-                        (define (f p) (memory-set! p (memory-ref p -1)))))])
+                        (define (f p) (memory-set! p (memory-ref p -1)))
+                        (define (f p) (#%begin))
+                        (define (f p) (memory-set! p (memory-ref p 1))
+                                      (memory-set! p (memory-ref p 1)))
+                        (define (f p) (#%let ([x (memory-ref p 1)])
+                                        (memory-set! p x)
+                                        (memory-set! p x)))
+                        (define (f p) (#%begin
+                                        (#%let ([x (memory-ref p 1)])
+                                          (memory-set! p x))
+                                        (memory-set! p x)))))])
     (check-exn exn:fail:syntax? (λ () (check-kernel bad)))))

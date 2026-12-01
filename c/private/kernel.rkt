@@ -21,15 +21,17 @@
       [`(memory-set! ,p ,v)
        (lookup env p 'address)
        (value v env)]
-      [`(#%let ([,x ,rhs]) ,body ..1) #:when (symbol? x)
+      [`(#%begin ,stmts ..1)
+       (for ([s (in-list stmts)]) (statement s env))]
+      [`(#%let ([,x ,rhs]) ,body) #:when (symbol? x)
        (value rhs env)
-       (for ([s (in-list body)]) (statement s (hash-set env x 'snapshot)))]
-      [_ (bad "expected memory-set! or a single-binding #%let" stmt)]))
+       (statement body (hash-set env x 'snapshot))]
+      [_ (bad "expected memory-set!, #%begin, or a single-binding #%let" stmt)]))
   (match program
-    [`(define (,proc ,params ...) ,body ..1)
+    [`(define (,proc ,params ...) ,body)
      #:when (and (symbol? proc) (andmap symbol? params))
      (when (check-duplicates params) (bad "duplicate address parameter" params))
      (define env (for/hash ([p (in-list params)]) (values p 'address)))
-     (for ([s (in-list body)]) (statement s env))]
-    [_ (bad "expected one procedure definition with a nonempty body" program)])
+     (statement body env)]
+    [_ (bad "expected one procedure definition with a single body" program)])
   program)

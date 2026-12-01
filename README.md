@@ -87,11 +87,11 @@ printf 'oldNEW...!' | "$work/probe" 0 3 6
 - One module defines one procedure. Surface parameters have type
   `(Mutable-Box Int64)`, local definitions bind values in sequence, and
   assignments write to parameter locations. The result is `Void`.
-- Kernel parameters are byte offsets. A single-binding `#%let` names a
-  snapshot. Values are local snapshots or `(memory-ref p n)`, where this
-  prototype accepts literal counts from 0 to 255. A `memory-set!` writes
-  exactly the byte length of its right-hand value. Kernel bodies execute
-  left to right with implicit memory.
+- Kernel parameters are byte offsets. A procedure body and a single-binding
+  `#%let` body are each one statement; `#%begin` sequences statements left to
+  right with implicit memory. Values are local snapshots or `(memory-ref p n)`,
+  where this prototype accepts literal counts from 0 to 255. A `memory-set!`
+  writes exactly the byte length of its right-hand value.
 - The host supplies a contiguous region of eight-bit bytes. Offsets may
   coincide, overlap or be unaligned. The swap fixtures encode signed Int64
   in little-endian order. The kernel copies bytes without decoding them.
