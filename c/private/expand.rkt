@@ -33,6 +33,11 @@
     (hash-set! used name #t)
     (syntax-local-bind-syntaxes (list binder) #`(quote #,name) ctx)
     name)
+  (define (address-name id)
+    (match (regexp-match #rx"^&(.+)$" (symbol->string (syntax-e id)))
+      [(list _ stem) (datum->syntax id (string->symbol stem) id)]
+      [_ #f]))
+  (define (prefixed name) (string->symbol (format "&~a" name)))
   (define (reference id ctx)
     (define name (binding id ctx))
     (unless (symbol? name) (raise-syntax-error 'c "expected a bound value name" id))
@@ -45,7 +50,11 @@
       (define child (syntax-local-make-definition-context ctx))
       (walk (internal-definition-context-add-scopes child x) child call))
     (syntax-parse form
-      [x:id (reference #'x ctx)]
+      [x:id
+       (define location (address-name #'x))
+       (if location
+           (datum->syntax form (prefixed (syntax-e (reference location ctx))) site)
+           (reference #'x ctx))]
       [(head:id . args)
        (define head-binding (binding #'head ctx))
        (cond
@@ -57,6 +66,9 @@
           (raise-syntax-error 'c (format "expected ~a to name the ~a operator" (syntax-e #'head)
                                          (if (eq? (syntax-e #'head) '+) "addition" "comparison"))
                               site)]
+         [(and (symbol? head-binding)
+               (not (memq (syntax-e #'head) '(define begin set! if ann))))
+          (raise-syntax-error 'c "value binding cannot be called" site)]
          [else
           (syntax-parse form
             #:datum-literals (define if ann)
@@ -74,10 +86,7 @@
     [((~datum define) (name:id param:id ...) stmt ...+)
      (define params
        (for/list ([arg (in-list (syntax->list #'(param ...)))])
-         (match (regexp-match #rx"^&(.+)$" (symbol->string (syntax-e arg)))
-           [(list _ stem)
-            (define id (datum->syntax arg (string->symbol stem) arg))
-            (string->symbol (format "&~a" (bind! id ctx)))]
-           [_ (raise-syntax-error 'c "expected an & parameter" arg)])))
+         (define location (address-name arg))
+         (if location (prefixed (bind! location ctx)) (bind! arg ctx))))
      #`(define (name #,@params) #,@(map (λ (s) (walk s ctx)) (syntax->list #'(stmt ...))))]
     [_ (raise-syntax-error 'c "expected a procedure definition" proc)]))
