@@ -82,12 +82,29 @@ printf 'oldNEW...!' | "$work/probe" 0 3 6
 # NEWNEWold!
 ```
 
+## Trace an overloaded addition
+
+[The wide example](examples/add-wide.rkt) binds `tmp` to `(+ x y)` and
+writes it to an `Int64` location. That use determines the result type at the
+binding. [The narrow example](examples/add-narrow.rkt) writes its result to
+an `Int32` location. An explicit `(ann (+ x y) Int64)` can select the wide
+result even for an unused binding. Conflicting uses are errors, and a call
+whose result width is undetermined reports both candidate signatures.
+
+Print the two kernel modules with `racket examples/add-wide.rkt` and
+`racket examples/add-narrow.rkt`. Both operations consume two four-byte
+little-endian snapshots. `s32le-add-wrap` keeps the low 32 bits in four
+bytes, and `s32le-add-wide` sign-extends the inputs and writes their exact
+sum in eight bytes. A local still evaluates at its binding, so a later write
+to either input leaves the saved sum intact.
+
 ## Prototype machine
 
 - One module defines one procedure. Surface parameters have type
-  `(Mutable-Box Int64)`, local definitions bind values in sequence, `begin`
-  splices nested forms into the surrounding body, and assignments write to
-  parameter locations. The result is `Void`. In [the conditional example](examples/max2.rkt),
+  `(Mutable-Box Int32)` or `(Mutable-Box Int64)`. Local definitions bind values
+  in sequence. `begin` splices nested forms into the surrounding body, and
+  assignments write to parameter locations. The result is `Void`.
+  In [the conditional example](examples/max2.rkt),
   binary `<` accepts two `Int64` values, and its `Boolean` result is the test of
   a statement `if`.
 - Kernel parameters are byte offsets. A procedure body and a single-binding
@@ -102,7 +119,7 @@ printf 'oldNEW...!' | "$work/probe" 0 3 6
   including its memory checks, as exercised by [the branch probe](examples/branch-probe.rkt).
 - The host supplies a contiguous region of eight-bit bytes. Offsets may
   coincide, overlap or be unaligned. Loads and stores copy raw bytes. The
-  integer interpretation comes from the comparison operation.
+  integer interpretation comes from the arithmetic or comparison operation.
 - Each emitted translation unit exports
   `int lc_run(unsigned char *memory, size_t size, const size_t *args, size_t count)`.
   The host supplies valid buffers for the declared lengths (a non-null memory

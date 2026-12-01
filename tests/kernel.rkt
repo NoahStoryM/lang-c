@@ -64,3 +64,11 @@
              (λ ()
                (check-kernel '(define (f p)
                                 (memory-set! p (s64le<? (memory-ref p 8) (memory-ref p 8))))))))
+
+(test-case "both kernel additions require four-byte snapshots"
+  (for ([op (in-list '(s32le-add-wrap s32le-add-wide))])
+    (check-exn #rx"expects a four-byte snapshot"
+               (λ ()
+                 (check-kernel `(define (f p)
+                                  (#%let ([wide (memory-ref p 8)])
+                                    (memory-set! p (,op (memory-ref p 4) wide)))))))))

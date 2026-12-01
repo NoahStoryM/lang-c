@@ -1,17 +1,21 @@
 #lang racket/base
 (require file/sha1 rackunit racket/file racket/port racket/runtime-path racket/system
-         "../c/emit.rkt" "../c/interpreter.rkt"
+         "../c/emit.rkt" "../c/interpreter.rkt" "../c/private/surface.rkt"
          (prefix-in hand: "../examples/swap-kernel.rkt")
          (prefix-in surface: "../examples/swap.rkt")
          (prefix-in snapshot: "../examples/snapshot-kernel.rkt")
          (prefix-in max2: "../examples/max2.rkt")
-         (prefix-in branch: "../examples/branch-probe.rkt"))
+         (prefix-in branch: "../examples/branch-probe.rkt")
+         (prefix-in wide: "../examples/add-wide.rkt")
+         (prefix-in narrow: "../examples/add-narrow.rkt"))
 
 (define-runtime-path driver "driver.c")
 (define cc (or (find-executable-path "cc") (raise-user-error 'compiled "cc required on PATH")))
 (struct trial (label initial offsets expected success?) #:transparent)
 (define (words . ns)
   (apply bytes-append (map (λ (n) (integer->integer-bytes n 8 #t #f)) ns)))
+(define (words32 . ns)
+  (apply bytes-append (map (λ (n) (integer->integer-bytes n 4 #t #f)) ns)))
 (define swaps
   (list (trial "distinct" (words 3 7) '(0 8) (words 7 3) #t)
         (trial "same" (words 3) '(0 0) (words 3) #t)
@@ -74,6 +78,43 @@
 (test-case "saved byte value in C" (check-machine 'probe snapshot:kernel snapshots))
 (test-case "signed little-endian max2! in C" (check-machine 'max2 max2:kernel maxima))
 (test-case "only the selected branch runs in C" (check-machine 'branch branch:kernel branches))
+(test-case "addition widens signed inputs in C"
+  (define max+1 (words32 2147483647 1))
+  (define min-1 (words32 -2147483648 -1))
+  (check-machine 'wide wide:kernel
+                 (list (trial "positive overflow of Int32"
+                              (bytes-append max+1 (words 42)) '(0 4 8)
+                              (bytes-append max+1 (words 2147483648)) #t)
+                       (trial "negative operands are sign-extended"
+                              (bytes-append min-1 (words 42)) '(0 4 8)
+                              (bytes-append min-1 (words -2147483649)) #t))))
+(test-case "addition wraps and stores only four bytes in C"
+  (check-machine 'narrow narrow:kernel
+                 (list (trial "positive wrap leaves trailing bytes"
+                              (bytes-append (words32 2147483647 1 42) #"tail") '(0 4 8)
+                              (bytes-append (words32 2147483647 1 -2147483648) #"tail") #t)
+                       (trial "negative wrap leaves trailing bytes"
+                              (bytes-append (words32 -2147483648 -1 42) #"tail") '(0 4 8)
+                              (bytes-append (words32 -2147483648 -1 2147483647) #"tail") #t))))
+(test-case "a local addition is evaluated before later writes in C"
+  (define program
+    (lower '((: add-saved! (→ (Mutable-Box Int32) (Mutable-Box Int32) (Mutable-Box Int64) Void))
+             (define (add-saved! &x &y &out)
+               (define tmp (+ x y))
+               (set! x y)
+               (set! out tmp)))))
+  (check-machine 'saved-add program
+                 (list (trial "sum survives overwriting x"
+                              (bytes-append (words32 2147483647 1) (words 42)) '(0 4 8)
+                              (bytes-append (words32 1 1) (words 2147483648)) #t))))
+(test-case "ann selects a width for an unused local in C"
+  (define program
+    (lower '((: annotated (→ (Mutable-Box Int32) (Mutable-Box Int32) Void))
+             (define (annotated &x &y)
+               (define tmp (ann (+ x y) Int64))
+               (set! x y)))))
+  (check-machine 'annotated program
+                 (list (trial "explicit width" (words32 -2 1) '(0 4) (words32 1 1) #t))))
 (test-case "a saved condition uses the snapshots from its binding"
   (define program
     '(define (saved-test a b out)
