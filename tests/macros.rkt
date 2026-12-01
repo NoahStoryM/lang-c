@@ -71,3 +71,12 @@ SOURCE
                   "(save (+ x y))" 8)
   (check-location "(define-syntax sum (syntax-rules () [(_ a b) (define tmp (+ a b))]))"
                   "(sum x y)" 2))
+
+(test-case "repeated wildcards ignore independent arguments"
+  (check-equal?
+   (load-surface
+    (string-append "#lang c\n"
+                   "(define-syntax ignore-two (syntax-rules () [(_ _ _ dst rhs) (set! dst rhs)]))\n"
+                   "(: f (→ (Mutable-Box Int32) (Mutable-Box Int32) Void))\n"
+                   "(define (f &x &y) (ignore-two ignored (also ignored) x y))"))
+   '(define (f x y) (memory-set! x (memory-ref y 4)))))

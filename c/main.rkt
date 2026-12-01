@@ -2,7 +2,7 @@
 (require "private/module.rkt"
          (for-syntax racket/base syntax/parse "private/expand.rkt" "private/surface.rkt"))
 (provide (rename-out [surface-begin #%module-begin])
-         (for-syntax ...))
+         (for-syntax ... _))
 
 (define-syntax (surface-begin stx)
   (syntax-parse stx
