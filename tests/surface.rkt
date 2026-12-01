@@ -134,6 +134,10 @@
                          ((set! x tmp) (set! out tmp))))])
     (check-exn #rx"conflicting result types for [+]"
                (λ () (apply lower-add '(define tmp (+ x y)) uses))))
+  (for ([uses (in-list '(((if tmp (set! x y) (set! y x)))
+                         ((set! out tmp) (if tmp (set! x y) (set! y x)))))])
+    (check-exn #rx"expected Boolean, but [+] returns Int32 or Int64"
+               (λ () (apply lower-add '(define tmp (+ x y)) uses))))
   (check-exn #rx"expected Int64, got Int32" (λ () (lower-add '(set! out x))))
   (check-exn #rx"expected Int64, got Int32"
              (λ () (lower-add '(set! out (ann (+ x y) Int32)))))

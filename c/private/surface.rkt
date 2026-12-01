@@ -9,7 +9,7 @@
 
 (define (location-type type)
   (match type
-    [`(Mutable-Box ,(and t (or 'Int32 'Int64))) t]
+    [`(Mutable-Box ,t) #:when (memq t '(Int32 Int64)) t]
     [_ #f]))
 
 (define (lower input)
@@ -41,22 +41,23 @@
        (unless (memq type '(Int32 Int64 Boolean))
          (bad "expected Int32, Int64, or Boolean in ann" expr))
        (values (check-value value type env) type)]
-      [(? symbol? x)
+      [x #:when (symbol? x)
        (match (hash-ref env x #f)
          [`(Mutable-Box ,type) (values `(memory-ref ,x ,(if (eq? type 'Int32) 4 8)) type)]
-         [(and type (or 'Int32 'Int64 'Boolean (? addition?))) (values x type)]
+         [type #:when (or (memq type '(Int32 Int64 Boolean)) (addition? type))
+          (values x type)]
          [_ (bad "expected a bound value name" x)])]
       [_ (bad "expected a value name, binary comparison, binary addition, or ann" expr)]))
   (define (check-value expr expected env)
     (define-values (lowered actual) (infer-value expr env))
     (cond
       [(addition? actual)
+       (unless (assq expected additions)
+         (bad (format "expected ~a, but + returns Int32 or Int64" expected) expr))
        (define previous (addition-result-type actual))
        (when (and previous (not (eq? previous expected)))
          (bad (format "conflicting result types for + (~a and ~a)" previous expected)
               (addition-form actual)))
-       (unless (assq expected additions)
-         (bad (format "expected ~a, but + returns Int32 or Int64" expected) expr))
        (set-addition-result-type! actual expected)]
       [(not (eq? actual expected))
        (bad (format "expected ~a, got ~a" expected actual) expr)])
@@ -69,7 +70,7 @@
                               `(→ Int32 Int32 ,(car candidate))))
          (bad (format "ambiguous +. Candidate signatures are ~s" signatures) form))
        `(,(cdr (assq result-type additions)) ,(resolve left) ,(resolve right))]
-      [(? pair? xs) (map resolve xs)]
+      [xs #:when (pair? xs) (map resolve xs)]
       [_ tree]))
   (define (sequence stmts [context forms])
     (match stmts

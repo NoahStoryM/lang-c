@@ -28,10 +28,10 @@
       [`(s64le<? ,left ,right)
        (check-operands left right 8 "s64le<? expects an eight-byte snapshot" env)
        'boolean]
-      [`(,(? addition-width op) ,left ,right)
+      [`(,op ,left ,right) #:when (addition-width op)
        (check-operands left right 4 (format "~a expects a four-byte snapshot" op) env)
        (addition-width op)]
-      [(? symbol? x)
+      [x #:when (symbol? x)
        (define kind (hash-ref env x #f))
        (unless (or (byte? kind) (eq? kind 'boolean))
          (bad "expected a bound value" x))

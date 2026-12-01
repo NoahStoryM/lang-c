@@ -35,7 +35,7 @@
       [`(s64le<? ,left ,right)
        (< (integer-bytes->integer (value left env) #t #f)
           (integer-bytes->integer (value right env) #t #f))]
-      [`(,(? addition-width op) ,left ,right)
+      [`(,op ,left ,right) #:when (addition-width op)
        (define sum (+ (integer-bytes->integer (value left env) #t #f)
                       (integer-bytes->integer (value right env) #t #f)))
        (bytes->immutable-bytes

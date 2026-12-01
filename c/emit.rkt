@@ -69,7 +69,7 @@ C
        ;; Read both operands now. The pure comparison can wait until its use.
        (comparison (snapshot-array (value left env))
                    (snapshot-array (value right env)))]
-      [`(,(? addition-width op) ,left ,right)
+      [`(,op ,left ,right) #:when (addition-width op)
        (define left-array (snapshot-array (value left env)))
        (define right-array (snapshot-array (value right env)))
        (define width (addition-width op))
