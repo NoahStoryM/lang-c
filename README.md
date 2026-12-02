@@ -190,3 +190,41 @@ false comparison and a failed read observable through different final images.
   and a binary image of up to 256 bytes on stdin. It writes the entire final
   image to stdout. The tests compare it with the interpreter and the expected
   bytes, including the bytes left after a later store fails.
+
+## Experimental WebAssembly text target
+
+`racket -l c/emit-wat -- file.rkt` prints WAT from a module's checked
+`kernel` export. The experiment covers address parameters, 1–4-byte local
+snapshots and memory operations, sequential statements, single-binding lets,
+and direct calls with four-byte value parameters/results or a void result.
+The final procedure must take only addresses and return void. Zero and wider
+snapshot widths, Boolean and eight-byte signatures, arithmetic, comparisons
+and conditionals produce an emission error, including in unused procedures.
+
+The module exports one fixed 64 KiB page of memory and
+`run(logical_size, ...byte_offsets)`. All arguments are unsigned wasm32
+values. The host sets the initial bytes before calling. Normal return means
+success. An `unreachable` trap reports a logical bounds failure, and the
+host can still read the page. Each access checks its entire width against
+the logical size before issuing any load or store. A three-byte snapshot
+packs a two-byte and a one-byte load into a single i32. Earlier arguments
+stay on the Wasm operand stack across subsequent argument calls.
+
+To rerun the four-path comparison from the checkout root on little-endian
+Linux, install Racket, a C compiler, Python 3, Node.js and WABT 1.0.36
+(in Debian 13, the `wabt` package includes both tools and runtime sources):
+
+```sh
+export PLTCOLLECTS="$PWD:${PLTCOLLECTS:-}"
+raco test tests/
+python3 experiments/wasm/check.py
+```
+
+For another WABT installation, set `WASM2C_RUNTIME` to the directory
+containing its matching `wasm-rt.h` and `wasm-rt-*-impl.c` files (default
+`/usr/src/wasm2c`). The script prints and reloads both kernels, compiles
+direct C with C11, runs each binary module in Node/V8, then feeds the same
+file to `wasm2c`. Its C adapter uses WABT's trap recovery and checks the
+whole physical tail for a sentinel, as does the V8 host. Each path compares
+status and the complete logical byte image with fixed expectations. The
+WABT/Node toolchain is needed only for this opt-in comparison.
