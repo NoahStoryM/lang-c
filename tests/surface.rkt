@@ -142,3 +142,29 @@
   (check-exn #rx"expected Int64, got Int32"
              (λ () (lower-add '(set! out (ann (+ x y) Int32)))))
   (check-exn #rx"expected Int32, got Int64" (λ () (lower-add '(set! out (+ x out))))))
+
+(test-case "direct calls, value parameters and returns are checked statically"
+  (define helpers
+    '((: copy! (→ (Mutable-Box Int32) Int32 Void)) (define (copy! &a b) (set! a b))
+      (: id (→ Int32 Int32)) (define (id a) a)))
+  (for ([d (in-list
+            '(((: f (→ Int64 Int32)) (define (f x) x))
+              ((: f (→ Int64 Int64 Int32)) (define (f x y) (< x y)))
+              ((: f (→ (Mutable-Box Int32) Int32)) (define (f &x) (copy! &x x)))
+              ((: f (→ Int64 Int32)) (define (f x) (id x)))
+              ((: f (→ Int32 Int32)) (define (f x) (id x x)))
+              ((: f (→ Int32 Void)) (define (f x) (set! x x)))
+              ((: f (→ Int32 Void)) (define (f x) (copy! &x x)))
+              ((: f (→ (Mutable-Box Int64) Int32 Void)) (define (f &x y) (copy! &x y)))
+              ((: f (→ (Mutable-Box Int32) Void)) (define (f &x) (copy! x x)))
+              ((: f (→ Int32 Void)) (define (f x) (id x)))
+              ((: f (→ Int32 Int32)) (define (f x) (f x)))))])
+    (with-check-info (['definition d])
+      (check-exn exn:fail:syntax? (λ () (lower (append helpers d)))))))
+
+(test-case "reserved procedure names are rejected independently of arity"
+  (for* ([name '(define begin set! if ann + <)] [params '((x) (x y))])
+    (define types (map (λ (_) 'Int32) params))
+    (check-exn #rx"reserved procedure name"
+               (λ () (lower `((: ,name (→ ,@types Int32))
+                              (define (,name ,@params) x)))))))

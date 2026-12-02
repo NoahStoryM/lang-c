@@ -72,3 +72,14 @@
                  (check-kernel `(define (f p)
                                   (#%let ([wide (memory-ref p 8)])
                                     (memory-set! p (,op (memory-ref p 4) wide)))))))))
+
+(test-case "handwritten call boundaries are checked before execution"
+  (define id '(define (id (n 4)) 4 (#%return n)))
+  (for ([stmt (list '(#%call unknown x)
+                    '(#%call id)
+                    '(#%call id x)
+                    '(#%call id (memory-ref x 4))
+                    '(memory-set! x (#%call id (memory-ref x 8)))
+                    '(#%return (memory-ref x 4)))])
+    (check-exn exn:fail:syntax?
+               (λ () (check-kernel `(#%procedures ,id (define (run (x address)) void ,stmt)))))))

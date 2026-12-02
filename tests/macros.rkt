@@ -1,5 +1,5 @@
 #lang racket/base
-(require rackunit racket/string
+(require rackunit racket/list racket/string
          (prefix-in twice: "../examples/store-twice.rkt"))
 
 ;; Expand a same-module example with reader locations, including negative cases.
@@ -80,3 +80,64 @@ SOURCE
                    "(: f (→ (Mutable-Box Int32) (Mutable-Box Int32) Void))\n"
                    "(define (f &x &y) (ignore-two ignored (also ignored) x y))"))
    '(define (f x y) (memory-set! x (memory-ref y 4)))))
+
+(test-case "expanded calls forward the caller's location and constrain branch returns"
+  (check-equal?
+   (load-surface
+    #<<SOURCE
+#lang c
+(define-syntax pass (syntax-rules () [(_ dst rhs) (write! dst rhs)]))
+(: write! (→ (Mutable-Box Int32) Int32 Void))
+(define (write! &out val) (set! out val))
+(: f (→ Boolean (Mutable-Box Int32) Int64))
+(define (f flag &x)
+  (pass &x x)
+  (if flag (+ x x) (begin (+ x x) (begin)))
+  (begin))
+SOURCE
+    )
+   '(#%procedures
+     (define (write! (out address) (val 4)) void (memory-set! out val))
+     (define (f (flag boolean) (x address)) 8
+       (#%begin
+        (#%call write! x (memory-ref x 4))
+        (#%if flag
+              (#%return (s32le-add-wide (memory-ref x 4) (memory-ref x 4)))
+              (#%return (s32le-add-wide (memory-ref x 4) (memory-ref x 4)))))))))
+
+(test-case "procedure declarations cannot be hidden by a surface rule"
+  (check-exn #rx"procedure name already bound to a surface rule"
+             (λ () (load-surface
+                    (string-append "#lang c\n(define-syntax f (syntax-rules () [(_ x) x]))\n"
+                                   "(: f (→ Int32 Int32))\n(define (f x) x)")))))
+
+(test-case "ampersand-prefixed lexical values retain their own binding"
+  (define helper
+    (string-append "#lang c\n(: copy! (→ (Mutable-Box Int32) Int32 Void))\n"
+                   "(define (copy! &dst val) (set! dst val))\n"))
+  (define header
+    (string-append helper "(: entry (→ (Mutable-Box Int32) (Mutable-Box Int32) Void))\n"
+                   "(define (entry &x &out) (define &x out) "))
+  (check-equal?
+   (last (load-surface (string-append header "(copy! &out &x))")))
+   '(define (entry (x address) (out address)) void
+      (#%let ([&x (memory-ref out 4)]) (#%call copy! out &x))))
+  (check-exn #rx"expected a forwarded location"
+             (λ () (load-surface (string-append header "(copy! &x x))")))))
+
+(test-case "a macro-local &x and caller address &x can occur in the same call"
+  (check-equal?
+   (last
+    (load-surface
+     #<<SOURCE
+#lang c
+(define-syntax send!
+  (syntax-rules () [(_ dst source) (begin (define &x source) (copy! dst &x))]))
+(: copy! (→ (Mutable-Box Int32) Int32 Void))
+(define (copy! &dst val) (set! dst val))
+(: entry (→ (Mutable-Box Int32) (Mutable-Box Int32) Void))
+(define (entry &x &y) (send! &x y))
+SOURCE
+     ))
+   '(define (entry (x address) (y address)) void
+      (#%let ([&x (memory-ref y 4)]) (#%call copy! x &x)))))

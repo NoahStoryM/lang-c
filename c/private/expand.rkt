@@ -33,6 +33,11 @@
     (hash-set! used name #t)
     (syntax-local-bind-syntaxes (list binder) #`(quote #,name) ctx)
     name)
+  (define (address-name id)
+    (match (regexp-match #rx"^&(.+)$" (symbol->string (syntax-e id)))
+      [(list _ stem) (datum->syntax id (string->symbol stem) id)]
+      [_ #f]))
+  (define (prefixed name) (string->symbol (format "&~a" name)))
   (define (reference id ctx)
     (define name (binding id ctx))
     (unless (symbol? name) (raise-syntax-error 'c "expected a bound value name" id))
@@ -45,7 +50,16 @@
       (define child (syntax-local-make-definition-context ctx))
       (walk (internal-definition-context-add-scopes child x) child call))
     (syntax-parse form
-      [x:id (reference #'x ctx)]
+      [x:id
+       (define exact (binding #'x ctx))
+       (cond [(symbol? exact) (datum->syntax form exact site)]
+             [(address-name #'x)
+              => (λ (location)
+                   ;; Keep the resolved address distinct from a same-spelled
+                   ;; snapshot even after the type checker erases syntax scopes.
+                   (syntax-property form 'c:forwarded-address
+                                    (syntax-e (reference location ctx))))]
+             [else (raise-syntax-error 'c "expected a bound value name" form)])]
       [(head:id . args)
        (define head-binding (binding #'head ctx))
        (cond
@@ -57,6 +71,9 @@
           (raise-syntax-error 'c (format "expected ~a to name the ~a operator" (syntax-e #'head)
                                          (if (eq? (syntax-e #'head) '+) "addition" "comparison"))
                               site)]
+         [(and (symbol? head-binding)
+               (not (memq (syntax-e #'head) '(define begin set! if ann))))
+          (raise-syntax-error 'c "value binding cannot be called" site)]
          [else
           (syntax-parse form
             #:datum-literals (define if ann)
@@ -72,12 +89,11 @@
       [_ (raise-syntax-error 'c "expected a surface form" site)]))
   (syntax-parse (internal-definition-context-add-scopes ctx (mark-source proc))
     [((~datum define) (name:id param:id ...) stmt ...+)
+     (when (surface-rule? (binding #'name ctx))
+       (raise-syntax-error 'c "procedure name already bound to a surface rule" #'name))
      (define params
        (for/list ([arg (in-list (syntax->list #'(param ...)))])
-         (match (regexp-match #rx"^&(.+)$" (symbol->string (syntax-e arg)))
-           [(list _ stem)
-            (define id (datum->syntax arg (string->symbol stem) arg))
-            (string->symbol (format "&~a" (bind! id ctx)))]
-           [_ (raise-syntax-error 'c "expected an & parameter" arg)])))
+         (define location (address-name arg))
+         (if location (prefixed (bind! location ctx)) (bind! arg ctx))))
      #`(define (name #,@params) #,@(map (λ (s) (walk s ctx)) (syntax->list #'(stmt ...))))]
     [_ (raise-syntax-error 'c "expected a procedure definition" proc)]))
